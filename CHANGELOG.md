@@ -8,7 +8,7 @@ Written as changes happen, not reconstructed afterwards (rule 61). Each version 
 * **failed** - built but crashed or malfunctioned; the number was reclaimed
 * **scratch** - a hypothesis-test build that never held a real number
 
-## 1.4.0 - 2026-11-21 - untested
+## 1.4.0 - 2026-11-21 - working
 
 ### Added
 - tools\check-band-mapping.cpp: six DTD cases (flat 35/35, slope 45/35, SnowRaiseHeight 15, half weather raise, 0, packed trail).
