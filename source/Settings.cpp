@@ -432,7 +432,7 @@ namespace settings
 		ClampAtomic(depth::shelterHeight, 0.0F, 4096.0F);
 		ClampAtomic(depth::fullDepthUnits, 1.0F, 200.0F);
 		ClampAtomic(depth::sdFullDepthUnits, 5.0F, 100.0F);
-		if (depth::source.load() > 2) { depth::source = 0; }
+		if (depth::source.load() > 3) { depth::source = 0; }
 		for (auto& b : bands)
 		{
 			ClampAtomic(b.depth, 0.0F, 150.0F);

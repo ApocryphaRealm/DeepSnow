@@ -128,20 +128,28 @@ namespace UI
 
 		void RenderSource()
 		{
-			// uSource: 0 Auto, 1 Deep Snow's own model, 2 Snow Deformation (Depth.h).
-			int source = std::clamp(static_cast<int>(settings::depth::source.load()), 0, 2);
-			const char* labels[] = { TR("DS_SourceAuto", "Auto"), TR("DS_SourceModel", "Deep Snow's own model"), TR("DS_SourceSD", "Snow Deformation") };
-			if (ImGuiMCP::Combo(TR("DS_Source", "Depth source"), &source, labels, 3))
+			// uSource: 0 Auto, 1 Deep Snow's own model, 2 Snow Deformation, 3 Dynamic Terrain Deformation (Depth.h).
+			int source = std::clamp(static_cast<int>(settings::depth::source.load()), 0, 3);
+			const char* labels[] = { TR("DS_SourceAuto", "Auto"), TR("DS_SourceModel", "Deep Snow's own model"), TR("DS_SourceSD", "Snow Deformation"),
+				TR("DS_SourceDTD", "Dynamic Terrain Deformation") };
+			if (ImGuiMCP::Combo(TR("DS_Source", "Depth source"), &source, labels, 4))
 			{
 				settings::depth::source = static_cast<std::uint32_t>(source);
 				settings::Touch();
 				logger::debug("[page] depth source -> {}", source);
 			}
-			Help(TR("DS_HelpSource", "Auto uses Snow Deformation when it is installed and on, otherwise Deep Snow's own model."));
+			Help(TR("DS_HelpSource", "Auto uses Snow Deformation when it is installed and on, otherwise Dynamic Terrain Deformation's snow height when it is there, otherwise Deep Snow's own model."));
 			const char* sd = depth::SnowDeformationActive() ? TR("DS_SDOn", "found, on")
 			               : depth::SnowDeformationFound()  ? TR("DS_SDOff", "found, switched off")
 			                                                : TR("DS_SDMissing", "not installed");
 			ImGuiMCP::TextDisabled("%s %s", TR("DS_SDStatus", "Snow Deformation:"), sd);
+			// NMN_SnowHeight is only asked while DTD is the source, so the line shows only then (or once it was found).
+			if (depth::ActiveSource() == depth::Source::kDTD || depth::DTDDeclaredSeen())
+			{
+				const char* dtd = depth::DTDDeclaredSeen() ? TR("DS_DTDFound", "snow height found")
+				                                           : TR("DS_DTDMissing", "no snow height (needs version 1.3 or later and Behavior Data Injector)");
+				ImGuiMCP::TextDisabled("%s %s", TR("DS_DTDStatus", "Dynamic Terrain Deformation:"), dtd);
+			}
 			if (depth::SnowDeformationFound())
 			{
 				Slider(TR("DS_SDFull", "Full blanket in Snow Deformation"), settings::depth::sdFullDepthUnits, 5.0F, 100.0F, "%.0f",
@@ -162,8 +170,17 @@ namespace UI
 				ImGuiMCP::Text("%s %s", TR("DS_ModelUnits", "A full blanket, in game units:"), units.c_str());
 				return;
 			}
+			if (depth::ActiveSource() == depth::Source::kDTD && depth::DTDDeclaredSeen())
+			{
+				ImGuiMCP::TextWrapped("%s", TR("DS_ModelTextDTD",
+					"Depth here is the untouched snow that Dynamic Terrain Deformation reports under your feet. 100% is a full blanket. "
+					"Roads, ice and the snow under a roof still count as none, and packed trails still make walking easier. "
+					"Anyone beyond Dynamic Terrain Deformation's range uses Deep Snow's own model."));
+				ImGuiMCP::Text("%s %s", TR("DS_ModelUnits", "A full blanket, in game units:"), units.c_str());
+				return;
+			}
 			ImGuiMCP::TextWrapped("%s", TR("DS_ModelText",
-				"Depth here is Deep Snow's own model, not the snow you see - no mod can read Dynamic Terrain Deformation's real snow. "
+				"Depth here is Deep Snow's own model, not the snow you see. "
 				"100% is a full, untouched blanket of snow. Snowy paths count as a trench, roads and rocks as no snow, and the snow under a roof as none. "
 				"Every footstep, yours or anyone's, packs the snow down, and packed snow fills back in over time."));
 			ImGuiMCP::Text("%s %s", TR("DS_ModelUnits", "A full blanket, in game units:"), units.c_str());
@@ -288,6 +305,10 @@ namespace UI
 			using namespace settings;
 			ImGuiMCP::SeparatorText(TR("DS_SnowfallTitle", "Snowfall"));
 			Switch(TR("DS_Deepens", "Snowfall deepens the snow"), snowfall::deepens, TR("DS_HelpDeepens", "While it snows the snow grows deeper, and settles back after."));
+			if (::depth::ActiveSource() == ::depth::Source::kDTD && ::depth::DTDDeclaredSeen())
+			{
+				ImGuiMCP::TextDisabled("%s", TR("DS_SnowfallDTD", "Dynamic Terrain Deformation's own snow height is used while it is the depth source; this setting applies to Deep Snow's own model."));
+			}
 			if (::depth::ActiveSource() == ::depth::Source::kSnowDeformation)
 			{
 				ImGuiMCP::TextDisabled("%s", TR("DS_SnowfallSD", "Snow Deformation's own snowfall is used while it is the depth source; this setting applies to Deep Snow's own model."));

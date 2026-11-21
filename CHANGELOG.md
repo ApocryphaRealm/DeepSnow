@@ -8,6 +8,19 @@ Written as changes happen, not reconstructed afterwards (rule 61). Each version 
 * **failed** - built but crashed or malfunctioned; the number was reclaimed
 * **scratch** - a hypothesis-test build that never held a real number
 
+## 1.4.0 - 2026-11-21 - untested
+
+### Added
+- tools\check-band-mapping.cpp: six DTD cases (flat 35/35, slope 45/35, SnowRaiseHeight 15, half weather raise, 0, packed trail).
+- Observability: deepsnow.state gains dtdDeclared, dtdDeclaredSeen, dtdHeight (player, game units, -1 = not read), dtdRange; depthSource is now the source the player's reading actually used (model, SnowDeformation or DTD); each actors[] entry gains depthSource. The log says once, at the first read, whether NMN_SnowHeight is declared; the per-actor band line shows src= and dtd=. Settings page: a 'Dynamic Terrain Deformation:' status line, a DTD description of the depth, and a snowfall note - all new strings in the eleven languages.
+- DTD's height already holds its snow cover, shelter and (with SnowRaiseWeather) weather, so Deep Snow's own cover and [Snowfall] deepening do not apply on top of it (as with Snow Deformation); trail / road packing still does, and roads, ice, roofs and object ground keep Deep Snow's rows. Bands unchanged.
+- Out-of-range decision: DTD writes 0 for actors beyond its range around the player (576 units, or ActorStampDistance clamped 576..2304 with EnableExtendedActorRange - both read from DTD's INI), which is not bare ground. An actor farther from the player than that range uses Deep Snow's own model. DTD's 128-actor cap is not modelled (128 actors inside 576-2304 units is rare).
+- Auto (uSource=0) order: Snow Deformation when found and on -> DTD where NMN_SnowHeight is declared on the actor -> Deep Snow's own model.
+- Dynamic Terrain Deformation as a depth source ([Depth] uSource=3, and the settings page's Depth source gains 'Dynamic Terrain Deformation'): DTD 1.3+ writes NMN_SnowHeight, the untouched snow surface above each nearby actor's feet in game units (needs Behavior Data Injector; DTD ships the json). Deep Snow reads it per actor (GetGraphVariableFloat, which returns false when the variable is not declared) and converts it with the same arithmetic as Snow Deformation: 100 x height / full blanket x the trail packing factor. Full blanket = DTD's SnowRaiseHeight read from its INI (bUseDTDHeight=1), else [Depth] fFullDepthUnits (35) - the same full blanket the units beside the % already used, so no new INI key.
+
+### Changed
+- README, the shipped README.txt and the settings page no longer say DTD's snow cannot be read (DS_ModelText in all eleven languages); the INI's uSource comment lists 3.
+
 ## 1.3.0 - 2026-11-14 - working
 
 ### Added

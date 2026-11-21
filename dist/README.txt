@@ -7,10 +7,14 @@ trails and roads stay easy going.
 HOW IT WORKS
   - With Snow Deformation (a Community Shaders feature) installed and on, Deep Snow reads the real snow depth under
     your feet from it, already deepened by its snowfall, and uses that for the depth bands. Roads, ice, roofs and
-    packed trails work as always. Settings page: Depth source (Auto, Deep Snow's own model, Snow Deformation).
-  - Otherwise Deep Snow keeps its own model of how deep the snow is where someone stands (the real snow that Dynamic
-    Terrain Deformation draws cannot be read): 100 % is a full, untouched blanket. Snow textures count as full snow, snowy path
-    textures as a trench, roads, rocks and bridges as no snow, and there is no snow under a roof. Every footstep -
+    packed trails work as always. Settings page: Depth source (Auto, Deep Snow's own model, Snow Deformation,
+    Dynamic Terrain Deformation).
+  - With Dynamic Terrain Deformation 1.3 or later and Behavior Data Injector, Deep Snow reads DTD's height of the
+    untouched snow under each person and creature near you (DTD's SnowRaiseHeight is a full blanket). Packed trails
+    still make walking easier; roads, ice and roofs stay exempt. Anyone beyond DTD's range around you uses Deep Snow's
+    own model. Auto picks it when Snow Deformation is not on.
+  - Otherwise Deep Snow keeps its own model of how deep the snow is where someone stands: 100 % is a full, untouched
+    blanket. Snow textures count as full snow, snowy path textures as a trench, roads, rocks and bridges as no snow, and there is no snow under a roof. Every footstep -
     yours, an NPC's or a creature's - packs the snow down, and packed snow fills back in over a game day.
   - Five depth bands, each with a depth, a speed and a small stamina cost per second while you move. The speed change
     is a magic effect (an ability from DeepSnow.esp) added while you stand in the band and removed when you leave, so it

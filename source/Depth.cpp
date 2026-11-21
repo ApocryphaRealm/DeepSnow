@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -18,13 +19,60 @@ namespace depth
 {
 	namespace
 	{
-		std::atomic<float> dtdHeight{ -1.0F };  // < 0 = not read
+		std::atomic<float> dtdHeight{ -1.0F };  // DTD's SnowRaiseHeight from its INI; < 0 = not read
+		// DTD's actor range around the player (its Clipmap.cpp anchors on the player's position): 576 units, or
+		// ActorStampDistance clamped to 576..2304 with EnableExtendedActorRange. Outside it DTD writes 0.
+		constexpr float kDTDRangeOrdinary = 576.0F;
+		constexpr float kDTDRangeExtendedMax = 2304.0F;
+		std::atomic<float> dtdRange{ kDTDRangeOrdinary };
+		std::atomic<bool> dtdDeclaredSeen{ false };
 		std::atomic<const SnowDeformationAPI_V1*> sdApi{ nullptr };  // set once, never cleared (a static table in CommunityShaders.dll)
 
 		Source Setting()
 		{
 			const std::uint32_t v = settings::depth::source.load();
-			return v == 1 ? Source::kModel : v == 2 ? Source::kSnowDeformation : Source::kAuto;
+			return v == 1 ? Source::kModel : v == 2 ? Source::kSnowDeformation : v == 3 ? Source::kDTD : Source::kAuto;
+		}
+
+		// Units of a full blanket for our model and for DTD: DTD's SnowRaiseHeight when read, else fFullDepthUnits.
+		float BlanketUnits()
+		{
+			const float d = dtdHeight.load();
+			return settings::depth::useDTDHeight && d > 0.0F ? d : settings::depth::fullDepthUnits.load();
+		}
+
+		const RE::BSFixedString& SnowHeightVariable()
+		{
+			static const RE::BSFixedString name("NMN_SnowHeight");  // first built on the game thread (the tick task)
+			return name;
+		}
+
+		// Reads NMN_SnowHeight. Returns whether it is declared on the actor (false without Behavior Data Injector or DTD
+		// 1.3+, or when the actor has no graph). Logs the first read, and the first time it is found declared after that.
+		bool ReadSnowHeight(RE::Actor* a_actor, float& a_out)
+		{
+			a_out = 0.0F;
+			const bool declared = a_actor && a_actor->Is3DLoaded() && a_actor->GetGraphVariableFloat(SnowHeightVariable(), a_out);
+			static std::atomic<bool> loggedFirst{ false };
+			const bool first = !loggedFirst.exchange(true);
+			if (first)
+			{
+				if (declared)
+				{
+					logger::info("[depth] DTD: NMN_SnowHeight is declared (first read on {:08X}: {:.2f} units) - Dynamic Terrain Deformation's snow height is used",
+						a_actor->GetFormID(), a_out);
+				}
+				else
+				{
+					logger::info("[depth] DTD: NMN_SnowHeight is NOT declared on {:08X} (needs Dynamic Terrain Deformation 1.3+ and Behavior Data Injector) - Deep Snow's own model is used",
+						a_actor ? a_actor->GetFormID() : 0U);
+				}
+			}
+			if (declared && !dtdDeclaredSeen.exchange(true) && !first)
+			{
+				logger::info("[depth] DTD: NMN_SnowHeight is declared on {:08X} ({:.2f} units)", a_actor->GetFormID(), a_out);
+			}
+			return declared;
 		}
 	}
 
@@ -74,8 +122,10 @@ namespace depth
 	Source ActiveSource()
 	{
 		const Source want = Setting();
-		const bool sd = want != Source::kModel && SnowDeformationActive();
-		const Source got = sd ? Source::kSnowDeformation : Source::kModel;
+		const bool sd = (want == Source::kAuto || want == Source::kSnowDeformation) && SnowDeformationActive();
+		const Source got = sd                                            ? Source::kSnowDeformation
+		                 : want == Source::kAuto || want == Source::kDTD ? Source::kDTD
+		                                                                 : Source::kModel;
 		// Transitions only (rule 14): the source can change at run time when the feature is switched on or off.
 		static std::atomic<int> last{ -1 };
 		const int key = static_cast<int>(want) * 10 + static_cast<int>(got);
@@ -100,15 +150,19 @@ namespace depth
 		{
 		case Source::kModel: return "model";
 		case Source::kSnowDeformation: return "SnowDeformation";
+		case Source::kDTD: return "DTD";
 		default: return "auto";
 		}
 	}
 
-	float PercentFor(RE::Actor* a_actor, const surface::Reading& a_r, float a_packing, float a_snowfall, float* a_rawUnits)
+	float DTDRange() { return dtdRange.load(); }
+	bool DTDDeclaredSeen() { return dtdDeclaredSeen.load(); }
+
+	Sample PercentFor(RE::Actor* a_actor, const surface::Reading& a_r, float a_packing, float a_snowfall, float a_distance)
 	{
-		if (a_rawUnits) { *a_rawUnits = -1.0F; }
+		Sample out;
+		const Source src = a_actor ? ActiveSource() : Source::kModel;
 		const auto* api = sdApi.load();
-		if (!a_actor || !api || ActiveSource() != Source::kSnowDeformation) { return Percent(a_r, a_packing, a_snowfall); }
 		using K = surface::Kind;
 		math::SDInput in;
 		in.exempt = a_r.kind == K::kNone || a_r.kind == K::kIce || a_r.kind == K::kRoad || a_r.sheltered;
@@ -117,13 +171,43 @@ namespace depth
 		in.fullUnits = settings::depth::sdFullDepthUnits.load();
 		in.packing = a_packing;
 		in.packedRemain = settings::trails::packedRemain.load();
-		// Asked only where it counts: exempt and object ground never need Snow Deformation's reading.
-		if (!in.exempt && in.landscape)
+		if (src == Source::kSnowDeformation && api)
 		{
-			in.units = api->GetSnowDepthAtRef(static_cast<void*>(a_actor));
-			if (a_rawUnits) { *a_rawUnits = in.units; }
+			// Asked only where it counts: exempt and object ground never need Snow Deformation's reading.
+			if (!in.exempt && in.landscape)
+			{
+				in.units = api->GetSnowDepthAtRef(static_cast<void*>(a_actor));
+				out.sdUnits = in.units;
+			}
+			out.used = Source::kSnowDeformation;
+			out.percent = math::PercentFromSD(in);
+			return out;
 		}
-		return math::PercentFromSD(in);
+		if (src == Source::kDTD)
+		{
+			// DTD reports the UNTOUCHED snow (its cover, shelter and weather included; footprints do not change it), so
+			// Deep Snow's own trail packing still applies on top, and its cover and snowfall boost do not - the same
+			// arithmetic as Snow Deformation. Roads, ice, a roof and object ground stay as Deep Snow's rows say. DTD
+			// writes 0 outside its actor range, which is not bare ground: an actor farther from the player than that
+			// range keeps Deep Snow's own model.
+			float h = 0.0F;
+			out.dtdDeclared = ReadSnowHeight(a_actor, h);
+			if (out.dtdDeclared)
+			{
+				out.dtdUnits = h;
+				if (a_distance <= dtdRange.load())
+				{
+					in.units = h;
+					in.fullUnits = BlanketUnits();
+					out.used = Source::kDTD;
+					out.percent = math::PercentFromSD(in);
+					return out;
+				}
+			}
+		}
+		out.used = Source::kModel;
+		out.percent = Percent(a_r, a_packing, a_snowfall);
+		return out;
 	}
 
 	float RowFraction(surface::Kind a_kind)
@@ -163,8 +247,7 @@ namespace depth
 	float FullDepthUnits()
 	{
 		if (ActiveSource() == Source::kSnowDeformation) { return settings::depth::sdFullDepthUnits.load(); }
-		const float d = dtdHeight.load();
-		return settings::depth::useDTDHeight && d > 0.0F ? d : settings::depth::fullDepthUnits.load();
+		return BlanketUnits();
 	}
 
 	const char* FullDepthSource()
@@ -186,6 +269,9 @@ namespace depth
 			return;
 		}
 		std::string line;
+		bool haveHeight = false;
+		bool extended = false;
+		float stampDistance = kDTDRangeExtendedMax;  // DTD's default ActorStampDistance
 		while (std::getline(in, line))
 		{
 			const auto semi = line.find(';');
@@ -194,19 +280,28 @@ namespace depth
 			if (eq == std::string::npos) { continue; }
 			std::string key = line.substr(0, eq);
 			key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char c) { return std::isspace(c); }), key.end());
-			if (key != "SnowRaiseHeight") { continue; }
+			const std::string value = line.substr(eq + 1);
 			try
 			{
-				const float v = std::stof(line.substr(eq + 1));
-				if (v > 0.0F && v < 1000.0F) { dtdHeight = v; }
-				logger::info("[depth] DTD SnowRaiseHeight = {:.1f} units: a full blanket (100 %) is shown as that", v);
+				if (key == "SnowRaiseHeight" && !haveHeight)
+				{
+					haveHeight = true;
+					const float v = std::stof(value);
+					if (v > 0.0F && v < 1000.0F) { dtdHeight = v; }
+					logger::info("[depth] DTD SnowRaiseHeight = {:.1f} units: a full blanket (100 %) is shown as that", v);
+				}
+				else if (key == "EnableExtendedActorRange") { extended = std::stoi(value) != 0; }
+				else if (key == "ActorStampDistance") { stampDistance = std::stof(value); }
 			}
 			catch (...)
 			{
-				logger::warn("[depth] DTD's SnowRaiseHeight is not a number (\"{}\"); using fFullDepthUnits", line.substr(eq + 1));
+				logger::warn("[depth] DTD's {} is not a number (\"{}\"); ignored", key, value);
 			}
-			return;
 		}
-		logger::info("[depth] DTD's INI has no SnowRaiseHeight; using fFullDepthUnits={:.1f}", settings::depth::fullDepthUnits.load());
+		const float range = extended && std::isfinite(stampDistance) ? std::clamp(stampDistance, kDTDRangeOrdinary, kDTDRangeExtendedMax) : kDTDRangeOrdinary;
+		dtdRange = range;
+		logger::info("[depth] DTD actor range {:.0f} units (EnableExtendedActorRange={}): farther actors use Deep Snow's own model when DTD is the source",
+			range, extended ? 1 : 0);
+		if (!haveHeight) { logger::info("[depth] DTD's INI has no SnowRaiseHeight; using fFullDepthUnits={:.1f}", settings::depth::fullDepthUnits.load()); }
 	}
 }

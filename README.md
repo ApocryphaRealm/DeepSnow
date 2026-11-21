@@ -10,9 +10,15 @@ log and INI are `DeepSnow`.
   the real snow depth under each actor from its public API (game units, already deepened by its accumulation) and
   turns it into the same depth bands: `fSDFullDepthUnits` units (default 30) count as a full blanket. Roads, ice, roofs
   and packed trails work as before. `[Depth] uSource` picks the source: 0 Auto, 1 Deep Snow's own model, 2 Snow
-  Deformation.
-- **Its own snow-depth model** otherwise. The snow Dynamic Terrain Deformation draws cannot be read, so Deep Snow
-  estimates the snow where an actor stands: the landscape texture underfoot (snow, trail, road, ice or other), the snow cover of the
+  Deformation, 3 Dynamic Terrain Deformation.
+- **Dynamic Terrain Deformation support.** DTD 1.3 and later write the height of the untouched snow above each nearby
+  actor's feet into the behaviour-graph variable `NMN_SnowHeight` (it needs Behavior Data Injector; DTD ships the
+  file that declares it). Deep Snow reads it per actor and turns it into the same depth bands: DTD's `SnowRaiseHeight`
+  (read from its INI, else `[Depth] fFullDepthUnits`) counts as a full blanket. Deep Snow's packed trails still apply
+  on top, and roads, ice and roofs stay exempt. Auto uses it when Snow Deformation is not on and the variable is
+  declared; an actor beyond DTD's own range around the player (576 units, up to 2304 with its
+  `EnableExtendedActorRange`) falls back to Deep Snow's own model, since DTD reports 0 there.
+- **Its own snow-depth model** otherwise. Without either source Deep Snow estimates the snow where an actor stands: the landscape texture underfoot (snow, trail, road, ice or other), the snow cover of the
   terrain blend under the feet, the packing of trails, optional snowfall, and no snow under a roof. 100 % is a full,
   untouched blanket.
 - **Five depth bands.** Each has a starting depth, a movement speed and a stamina cost per second. The speed change is a

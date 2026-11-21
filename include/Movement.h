@@ -23,8 +23,10 @@ namespace movement
 		float packing = 0.0F;
 		float snowfall = 0.0F;   // the boost, 0..fMax/100
 		float depthPercent = 0.0F;
-		int depthSource = 1;     // depth::Source of the last reading: 1 our model, 2 Snow Deformation
+		int depthSource = 1;     // depth::Source of the player's last reading: 1 our model, 2 Snow Deformation, 3 DTD
 		float sdUnits = -1.0F;   // Snow Deformation's raw reading under the player, game units (-1 = not asked)
+		bool dtdDeclared = false;  // NMN_SnowHeight declared on the player (asked only while DTD is the source)
+		float dtdUnits = -1.0F;  // NMN_SnowHeight on the player, game units (-1 = not read)
 		int band = 0;            // what is applied to the player
 		int groundBand = 0;      // what the ground alone calls for
 		int forcedBand = -1;

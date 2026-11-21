@@ -68,6 +68,14 @@ int main()
 	remain.packedRemain = 0.0F;
 	Case("fully packed, fPackedRemain 0: no snow left", remain, 0.0F, 0);
 
+	// Dynamic Terrain Deformation (uSource 3): NMN_SnowHeight through the same function, full = DTD's SnowRaiseHeight.
+	Case("DTD flat untouched snow at default SnowRaiseHeight 35", Snow(35.0F, 35.0F), 100.0F, 5);
+	Case("DTD slope (45 units over a 35 blanket)", Snow(45.0F, 35.0F), 128.57F, 5);
+	Case("DTD Njordlinger INI (SnowRaiseHeight 15), flat snow", Snow(15.0F, 15.0F), 100.0F, 5);
+	Case("DTD snow-raise weather at half (17.5 of 35)", Snow(17.5F, 35.0F), 50.0F, 3);
+	Case("DTD reads 0 (road, shelter, non-snow ground)", Snow(0.0F, 35.0F), 0.0F, 0);
+	Case("DTD untouched snow on a fully packed trail", Snow(35.0F, 35.0F, 1.0F), 25.0F, 1);
+
 	const std::array<float, depth::math::kBands> unordered{ 90.0F, 10.0F, 50.0F, 30.0F, 70.0F };
 	Case("thresholds out of order: deepest reached wins", Snow(18.0F), 60.0F, 3, unordered);
 

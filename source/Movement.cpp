@@ -40,6 +40,7 @@ namespace movement
 		{
 			int band = 0;
 			bool road = false;
+			int source = 1;  // depth::Source of the last reading
 		};
 		std::unordered_map<std::uint32_t, Seen> seen;
 		std::size_t npcCursor = 0;
@@ -91,7 +92,7 @@ namespace movement
 			surface::Reading reading;
 			float packing = 0.0F;
 			float depth = 0.0F;
-			float sdUnits = -1.0F;
+			depth::Sample sample;
 			int groundBand = 0;
 			int band = 0;
 			int regenBand = 0;   // the band whose regen ability the actor holds (0 = none)
@@ -111,8 +112,10 @@ namespace movement
 				trails::Stamp(a_actor->GetFormID(), ws->GetFormID(), pos.x, pos.y, WhoOf(a_actor), a_now);
 				r.packing = trails::PackingAt(ws->GetFormID(), pos.x, pos.y, a_now, a_snowing);
 			}
-			// Snow Deformation's depth already carries its accumulation, so our snowfall boost applies only to our own model.
-			r.depth = depth::PercentFor(a_actor, r.reading, r.packing, snowfallBoost.load(), &r.sdUnits);
+			// Snow Deformation's and DTD's depths already carry their own snowfall, so our snowfall boost applies only to our
+			// own model; a_distance decides whether DTD has a reading for the actor (Depth.h).
+			r.sample = depth::PercentFor(a_actor, r.reading, r.packing, snowfallBoost.load(), a_distance);
+			r.depth = r.sample.percent;
 			r.groundBand = depth::BandFor(r.depth);
 			r.band = r.groundBand;
 			r.road = r.reading.kind == surface::Kind::kRoad && settings::roads::bonus;
@@ -130,13 +133,14 @@ namespace movement
 			if (r.reading.kind == surface::Kind::kNone && !(a_isPlayer && forced.load() >= 0)) { r.band = 0; r.road = false; }
 
 			Seen& s = seen[a_actor->GetFormID()];
+			s.source = static_cast<int>(r.sample.used);
 			if (effects::Set(a_actor, r.band, r.road) || s.band != r.band || s.road != r.road)
 			{
 				if (a_isPlayer || s.band != r.band || s.road != r.road)
 				{
-					logger::debug("[tick] {:08X}{}: {} ({}) tex='{}' ltex='{}' roadBy='{}' cover={:.2f} packing={:.2f} sheltered={} sd={:.1f}u depth={:.1f}% -> band {} -> {}{}{}", a_actor->GetFormID(),
+					logger::debug("[tick] {:08X}{}: {} ({}) tex='{}' ltex='{}' roadBy='{}' cover={:.2f} packing={:.2f} sheltered={} src={} sd={:.1f}u dtd={:.1f}u depth={:.1f}% -> band {} -> {}{}{}", a_actor->GetFormID(),
 						a_isPlayer ? " (player)" : "", surface::Name(r.reading.kind), r.reading.why, r.reading.texture, r.reading.landEditorID, r.reading.roadBy, r.reading.cover, r.packing, r.reading.sheltered,
-						r.sdUnits, r.depth, r.groundBand, r.band, r.road ? " +road" : "", a_isPlayer && forced.load() >= 0 ? " (forced)" : "");
+						depth::SourceName(r.sample.used), r.sample.sdUnits, r.sample.dtdUnits, r.depth, r.groundBand, r.band, r.road ? " +road" : "", a_isPlayer && forced.load() >= 0 ? " (forced)" : "");
 				}
 				s.band = r.band;
 				s.road = r.road;
@@ -213,9 +217,10 @@ namespace movement
 				const float dist = a->GetWorldspace() == pws ? a->GetPosition().GetDistance(ppos) : -1.0F;
 				const trails::Who who = WhoOf(a);
 				if (n++) { list += ","; }
-				list += std::format("{{\"id\":\"{:08X}\",\"name\":\"{}\",\"type\":\"{}\",\"band\":{},\"regenBand\":{},\"distance\":{:.0f},\"inRegenRadius\":{},"
+				list += std::format("{{\"id\":\"{:08X}\",\"name\":\"{}\",\"type\":\"{}\",\"band\":{},\"depthSource\":\"{}\",\"regenBand\":{},\"distance\":{:.0f},\"inRegenRadius\":{},"
 					"\"speedMult\":{:.2f},\"staminaRateMult\":{:.2f}}}", id, Esc(a->GetName()),
-					who == trails::Who::kPlayer ? "player" : who == trails::Who::kNPC ? "person" : "creature", it != seen.end() ? it->second.band : 0, regenBand, dist,
+					who == trails::Who::kPlayer ? "player" : who == trails::Who::kNPC ? "person" : "creature", it != seen.end() ? it->second.band : 0,
+					depth::SourceName(it != seen.end() ? static_cast<depth::Source>(it->second.source) : depth::Source::kModel), regenBand, dist,
 					dist >= 0.0F && dist <= radius ? "true" : "false", avo ? avo->GetActorValue(RE::ActorValue::kSpeedMult) : -1.0F,
 					avo ? avo->GetActorValue(RE::ActorValue::kStaminaRateMult) : -1.0F);
 			}
@@ -394,8 +399,10 @@ namespace movement
 			snap.packing = pr.packing;
 			snap.snowfall = snowfallBoost.load();
 			snap.depthPercent = pr.depth;
-			snap.depthSource = static_cast<int>(depth::ActiveSource());
-			snap.sdUnits = pr.sdUnits;
+			snap.depthSource = static_cast<int>(pr.sample.used);
+			snap.sdUnits = pr.sample.sdUnits;
+			snap.dtdDeclared = pr.sample.dtdDeclared;
+			snap.dtdUnits = pr.sample.dtdUnits;
 			snap.groundBand = pr.groundBand;
 			snap.band = pr.band;
 			snap.forcedBand = forced.load();
@@ -497,6 +504,7 @@ namespace movement
 			"{{\"havePlayer\":{},\"enabled\":{},\"effectsReady\":{},\"surface\":\"{}\",\"why\":\"{}\",\"texture\":\"{}\",\"landTexture\":\"{:08X}\",\"landEditorId\":\"{}\",\"textureSetEditorId\":\"{}\",\"roadBy\":\"{}\",\"editorIdsKept\":{},\"model\":\"{}\",\"material\":{},\"cover\":{:.3f},"
 			"\"preferred\":{},\"navmeshRead\":{},\"sheltered\":{},\"roofDistance\":{:.1f},\"packing\":{:.3f},\"snowfall\":{:.3f},\"snowing\":{},"
 			"\"depthPercent\":{:.2f},\"depthSource\":\"{}\",\"depthSourceSetting\":{},\"sdFound\":{},\"sdActive\":{},\"sdUnits\":{:.2f},\"sdFullDepthUnits\":{:.1f},"
+			"\"dtdDeclared\":{},\"dtdDeclaredSeen\":{},\"dtdHeight\":{:.2f},\"dtdRange\":{:.0f},"
 			"\"fullDepthUnits\":{:.1f},\"fullDepthSource\":\"{}\",\"depthUnits\":{:.2f},\"groundBand\":{},\"band\":{},\"forcedBand\":{},\"road\":{},"
 			"\"moving\":{},\"speedMult\":{:.2f},\"stamina\":{:.2f},\"drainedLastSecond\":{:.3f},\"ticks\":{},\"tickUsAvg\":{:.1f},\"tickUsMax\":{:.1f},"
 			"\"npcsNear\":{},\"npcsClassified\":{},\"npcsAffected\":{},\"affectPeople\":{},\"affectCreatures\":{},\"peopleClassified\":{},\"creaturesClassified\":{},"
@@ -506,7 +514,8 @@ namespace movement
 			"\"npcsInRadius\":{},\"npcsWithRegen\":{},\"removedLastCheck\":{},\"removedTotal\":{}}},\"actors\":{}}}",
 			B(s.havePlayer), B(s.enabled), B(s.effectsReady), surface::Name(r.kind), Esc(r.why ? r.why : ""), Esc(r.texture), r.landTexture, Esc(r.landEditorID), Esc(r.textureSetEditorID), Esc(r.roadBy), editor_ids::Count(), Esc(r.model), r.material, r.cover, B(r.preferred),
 			B(r.navmeshRead), B(r.sheltered), r.roofDistance, s.packing, s.snowfall, B(s.snowing), s.depthPercent, depth::SourceName(static_cast<depth::Source>(s.depthSource)), settings::depth::source.load(),
-			B(depth::SnowDeformationFound()), B(depth::SnowDeformationActive()), s.sdUnits, settings::depth::sdFullDepthUnits.load(), depth::FullDepthUnits(), depth::FullDepthSource(),
+			B(depth::SnowDeformationFound()), B(depth::SnowDeformationActive()), s.sdUnits, settings::depth::sdFullDepthUnits.load(),
+			B(s.dtdDeclared), B(depth::DTDDeclaredSeen()), s.dtdUnits, depth::DTDRange(), depth::FullDepthUnits(), depth::FullDepthSource(),
 			s.depthPercent / 100.0F * depth::FullDepthUnits(), s.groundBand, s.band, s.forcedBand, B(s.road), B(s.moving), s.speedMult, s.stamina, s.drainedLastSecond,
 			s.ticks, s.tickUsAvg, s.tickUsMax, s.npcsNear, s.npcsClassified, s.npcsAffected, B(settings::general::affectPeople), B(settings::general::affectCreatures),
 			s.peopleClassified, s.creaturesClassified, s.peopleAffected, s.creaturesAffected, s.trailSquares, bands,
