@@ -8,6 +8,14 @@ Written as changes happen, not reconstructed afterwards (rule 61). Each version 
 * **failed** - built but crashed or malfunctioned; the number was reclaimed
 * **scratch** - a hypothesis-test build that never held a real number
 
+## 1.4.1 - 2026-12-04 - untested
+
+### Fixed
+- Carry weight no longer drops in snow (Nexus: Talyna23, sabinoplane, laura633 - it fell the moment snow was touched, or after reloading a save made in snow, and came back only after a reload made on bare ground). The speed refresh that runs each time a snow or road effect is added or removed nudged carry weight +0.01 then -0.01 through vtable slot 05 (SE's ModActorValue, CommonLibSSE-NG 7.2's ModBaseActorValue), which reads the BASE carry weight and writes it back; the game rebuilds the player's base at every load, so the base is not ours to rewrite, and the drop lasted until the next load - after loading a save made in snow, the first tick put the band on and nudged again. The nudge now moves the TEMPORARY modifier (slot 06, the one potions and spells move) and never the base: the modifier is read before and after and any float remainder of the pair is taken back, and a base that moved in the same call is logged as a warning and counted. Saves need no repair: nothing of this was ever in a save (the deficit lived only in the base, which every load rebuilds), so loading any save with this version gives the right carry weight. Falsification episode 151.
+
+### Added
+- Observability for the fix: deepsnow.state op=carryweight - the player's carry weight at the last tick (base, permanent / temporary / damage modifiers, permanent, total) and the speed-refresh counters (nudges, nudgeCorrections, baseMovedDuringNudge, legacyNudges); deepsnow.control op=nudge mode=current|legacy runs one refresh on the player - current is the one the mechanism uses, legacy is 1.4.0's write through the base, kept only so an in-game test can show the difference (the mechanism never calls it) - and logs the carry weight before and after. Debug log (uLogLevel 1): one line per speed refresh with the base, the temporary modifier before and after, and the total.
+
 ## 1.4.0 - 2026-11-21 - working
 
 ### Added

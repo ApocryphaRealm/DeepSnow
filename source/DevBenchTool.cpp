@@ -76,6 +76,7 @@ namespace DevBenchTool
 				a_write(a_sink, std::format("{{\"ok\":true,\"op\":\"trails\",\"trails\":{}}}", trails::Json(n)).c_str());
 				return;
 			}
+			if (op == "carryweight") { a_write(a_sink, std::format("{{\"ok\":true,\"op\":\"carryweight\",\"carryWeight\":{}}}", effects::CarryWeightState()).c_str()); return; }
 			if (op == "settings") { a_write(a_sink, std::format("{{\"ok\":true,\"op\":\"settings\",\"ini\":\"{}\",\"settings\":{}}}", "DeepSnow.ini", settings::AllJson()).c_str()); return; }
 			a_write(a_sink, std::format("{{\"ok\":true,\"op\":\"state\",\"tick\":{},\"effects\":{},\"strings\":{}}}", movement::Json(), effects::Json(), strings::StatusJson()).c_str());
 		}
@@ -137,7 +138,19 @@ namespace DevBenchTool
 				reply(true, std::format("queued: {} pass(es) at the player", passes));
 				return;
 			}
-			reply(false, "unknown op; use forceband, mark, set, save, reload, restore, cleartrails or stamp");
+			if (op == "nudge")
+			{
+				// 1.4.1 test hook (falsification episode 151): one speed-refresh nudge on the player, mode=current (the
+				// temporary modifier, what the mechanism uses) or mode=legacy (1.4.0's write through the base). The carry
+				// weight before and after is logged and kept for deepsnow.state op=carryweight.
+				const std::string mode = Get(args, "mode");
+				if (mode != "current" && mode != "legacy") { reply(false, "mode must be current or legacy"); return; }
+				const bool legacy = mode == "legacy";
+				Queue([legacy]() { effects::DiagnosticNudge(RE::PlayerCharacter::GetSingleton(), legacy); });
+				reply(true, "queued: one " + mode + " carry-weight nudge on the player; read deepsnow.state op=carryweight");
+				return;
+			}
+			reply(false, "unknown op; use forceband, mark, set, save, reload, restore, cleartrails, stamp or nudge");
 		}
 	}
 
@@ -165,7 +178,8 @@ namespace DevBenchTool
 			"checkIntervalMs (the radius check timer, 1000), checks (how many have run), npcsInRadius, npcsWithRegen, removedLastCheck, removedTotal; actors = up to 24 actors holding any Deep Snow ability with "
 			"id, name, type person/creature/player, band, regenBand, distance, inRegenRadius, speedMult, staminaRateMult (rebuilt at each radius check); "
 			"ROAD and ICE always read depthPercent 0, groundBand 0, no drain); effects = DeepSnow.esp forms found, each band ability's SpeedMult magnitude, actors "
-			"holding one, regenReady and each regen ability's regenPercent / magnitude / wanted, regenHolders; strings = the language loaded. op=settings: every INI key and value. op=trails n=N: newest N trail squares. op=probe / op=history n=N: the "
+			"holding one, regenReady and each regen ability's regenPercent / magnitude / wanted, regenHolders; strings = the language loaded. op=settings: every INI key and value. op=trails n=N: newest N trail squares. op=carryweight: the player's carry weight at the last tick (base, permanentModifier, temporaryModifier, damageModifier, permanent, total) "
+				"and the speed-refresh counters (nudges, nudgeCorrections, baseMovedDuringNudge, legacyNudges), plus lastDiagnosticNudge (deepsnow.control op=nudge's before/after). op=probe / op=history n=N: the "
 			"milestone-1 spike probe (only when [Probe] bEnabled=1).\","
 			"\"inputSchema\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"n\":{\"type\":\"integer\"}}},"
 			"\"readOnly\":true"
@@ -176,9 +190,10 @@ namespace DevBenchTool
 			"no band, -1 = forcing off (not saved). op=mark list=snow|trail|road|ice: the page's 'mark the ground under me' buttons - adds the texture (or, on a mesh, the "
 			"mesh for ice) under the player to that list and saves the INI. op=set key=<INI key, e.g. fBand1Speed or Bands:fBand1Speed> value=<v>: as moving that "
 			"control on the page (applies at once, not saved); key=bAffectNPCs (the old key) sets bAffectPeople and bAffectCreatures together. op=save / op=reload / op=restore: the page's buttons. op=cleartrails. op=stamp passes=N: N passes of "
-			"trail packing at the player's square (co-save tests). Game-side work is queued to the game thread; read deepsnow.state after the next tick.\","
+			"trail packing at the player's square (co-save tests). op=nudge mode=current|legacy: one speed-refresh carry-weight nudge on the player - current = the temporary modifier the mechanism uses since 1.4.1, legacy = 1.4.0's write through the base (diagnostic only); "
+				"the before/after carry weight is logged and shown by deepsnow.state op=carryweight. Game-side work is queued to the game thread; read deepsnow.state after the next tick.\","
 			"\"inputSchema\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\"},\"band\":{\"type\":\"integer\"},\"list\":{\"type\":\"string\"},"
-			"\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"},\"passes\":{\"type\":\"integer\"}}}"
+			"\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"},\"passes\":{\"type\":\"integer\"},\"mode\":{\"type\":\"string\"}}}"
 			"}";
 
 		const bool a = devBench->RegisterTool("deepsnow.state", stateDescriptor, &StateTool, nullptr);

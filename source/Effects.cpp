@@ -60,19 +60,68 @@ namespace effects
 		}
 
 		// A SpeedMult change only reaches the character's movement when the game recalculates it, which a CarryWeight
-		// change does. +x then -x in the same call: the net permanent change is zero.
-		void RefreshSpeed(RE::Actor* a_actor)
+		// change does.
+		//
+		// 1.4.1 (Nexus: Talyna23, sabinoplane, laura633 - carry weight dropped the moment snow was touched, or after
+		// reloading a save made in snow, until a reload made on bare ground): up to 1.4.0 the nudge was +0.01 then -0.01
+		// through vtable slot 05 (SE's ModActorValue, CommonLibSSE-NG 7.2's ModBaseActorValue), which READS the base,
+		// adds and WRITES the base back. The game rebuilds the player's base carry weight at every load (Carryweight on
+		// Level Up 1.0.7: 400 saved, 300 after the load), so the base is not a value of ours to rewrite - and the drop
+		// lasted exactly until the next load. The nudge now moves the TEMPORARY modifier (slot 06, the one potions and
+		// spells move), never the base, and puts back exactly what it found: the modifier is read before and after and any
+		// float remainder of the pair is taken back. The base is read before and after too; a base that moved is logged
+		// and counted (it would mean something else changed it in the same call - never us).
+		constexpr float kNudge = 0.01F;
+
+		std::atomic<std::uint32_t> nudges{ 0 };
+		std::atomic<std::uint32_t> nudgeCorrections{ 0 };   // a float remainder of the pair taken back
+		std::atomic<std::uint32_t> baseMovedDuringNudge{ 0 };
+		std::atomic<std::uint32_t> legacyNudges{ 0 };       // deepsnow.control op=nudge mode=legacy (diagnostic only)
+		std::mutex carryLock;
+		std::string carrySnapshot = "null";                  // the player's carry weight at the last tick; guarded by carryLock
+		std::string lastDiagnostic = "null";                 // the last op=nudge result; guarded by carryLock
+
+		void ModTemporary(RE::ActorValueOwner* a_avo, float a_delta)
 		{
-			if (!settings::general::refreshSpeed) { return; }
+#if RUNTIME_LINE == 17
+			a_avo->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight, a_delta);   // slot 06
+#else
+			a_avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight, a_delta);  // slot 06
+#endif
+		}
+
+		void NudgeTemporary(RE::Actor* a_actor, RE::ActorValueOwner* a_avo, const char* a_why)
+		{
+			const float baseBefore = a_avo->GetBaseActorValue(RE::ActorValue::kCarryWeight);
+			const float tempBefore = a_actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight);
+			ModTemporary(a_avo, kNudge);
+			ModTemporary(a_avo, -kNudge);
+			const float tempAfter = a_actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight);
+			if (tempAfter != tempBefore)
+			{
+				// Only the remainder of our own +x/-x pair, measured within this call - never anything else's change.
+				ModTemporary(a_avo, tempBefore - tempAfter);
+				++nudgeCorrections;
+				logger::debug("[effects] {:08X} carry-weight nudge left {:+.6f} on the temporary modifier; taken back", a_actor->GetFormID(), tempAfter - tempBefore);
+			}
+			const float baseAfter = a_avo->GetBaseActorValue(RE::ActorValue::kCarryWeight);
+			if (baseAfter != baseBefore)
+			{
+				++baseMovedDuringNudge;
+				logger::warn("[effects] {:08X} base carry weight moved during the speed refresh ({:.2f} -> {:.2f}); Deep Snow does not write the base", a_actor->GetFormID(), baseBefore, baseAfter);
+			}
+			++nudges;
+			logger::debug("[effects] {:08X} speed refresh ({}): carry weight base {:.2f}, temporary {:.4f} -> {:.4f}, total {:.2f}", a_actor->GetFormID(), a_why,
+				baseAfter, tempBefore, a_actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight),
+				a_avo->GetActorValue(RE::ActorValue::kCarryWeight));
+		}
+
+		void RefreshSpeed(RE::Actor* a_actor, const char* a_why)
+		{
+			if (!settings::general::refreshSpeed || !a_actor) { return; }
 			RE::ActorValueOwner* avo = a_actor->AsActorValueOwner();
 			if (!avo) { return; }
-#if RUNTIME_LINE == 17
-			avo->ModBaseActorValue(RE::ActorValue::kCarryWeight, 0.01F);   // 7.2's name for the two-argument ModActorValue
-			avo->ModBaseActorValue(RE::ActorValue::kCarryWeight, -0.01F);
-#else
-			avo->ModActorValue(RE::ActorValue::kCarryWeight, 0.01F);
-			avo->ModActorValue(RE::ActorValue::kCarryWeight, -0.01F);
-#endif
+			NudgeTemporary(a_actor, avo, a_why);
 		}
 
 		bool Holds(RE::Actor* a_actor)
@@ -238,9 +287,11 @@ namespace effects
 		}
 		if (changed)
 		{
-			RefreshSpeed(a_actor);
+			RefreshSpeed(a_actor, "band change");
 			Track(a_actor);
 		}
+		// The tick calls Set for the player every tick: keep its carry weight for deepsnow.state op=carryweight (1.4.1).
+		if (a_actor->IsPlayerRef()) { SnapshotCarryWeight(a_actor); }
 		return changed;
 	}
 
@@ -256,7 +307,7 @@ namespace effects
 		{
 			if (s && a_actor->HasSpell(s)) { a_actor->RemoveSpell(s); a_actor->AddSpell(s); }
 		}
-		RefreshSpeed(a_actor);
+		RefreshSpeed(a_actor, "re-apply");
 	}
 
 	float Drain(RE::Actor* a_actor, int a_band, float a_seconds)
@@ -354,6 +405,65 @@ namespace effects
 			kPlugin, mags, roadSpell ? roadSpell->GetFormID() : 0u,
 			roadSpell && !roadSpell->effects.empty() && roadSpell->effects[0] ? roadSpell->effects[0]->effectItem.magnitude : -1.0F, AppliedCount(),
 			regenReady ? "true" : "false", regen, regenHolders);
+	}
+
+	std::string CarryWeightJson(RE::Actor* a_actor)
+	{
+		RE::ActorValueOwner* avo = a_actor ? a_actor->AsActorValueOwner() : nullptr;
+		if (!avo) { return "null"; }
+		using M = RE::ACTOR_VALUE_MODIFIER;
+		constexpr auto cw = RE::ActorValue::kCarryWeight;
+		return std::format("{{\"base\":{:.4f},\"permanentModifier\":{:.4f},\"temporaryModifier\":{:.4f},\"damageModifier\":{:.4f},\"permanent\":{:.4f},\"total\":{:.4f},"
+			"\"refreshSpeed\":{},\"nudges\":{},\"nudgeCorrections\":{},\"baseMovedDuringNudge\":{},\"legacyNudges\":{}}}",
+			avo->GetBaseActorValue(cw), a_actor->GetActorValueModifier(M::kPermanent, cw), a_actor->GetActorValueModifier(M::kTemporary, cw),
+			a_actor->GetActorValueModifier(M::kDamage, cw), avo->GetPermanentActorValue(cw), avo->GetActorValue(cw),
+			settings::general::refreshSpeed.load() ? "true" : "false", nudges.load(), nudgeCorrections.load(), baseMovedDuringNudge.load(), legacyNudges.load());
+	}
+
+	std::string DiagnosticNudge(RE::Actor* a_actor, bool a_legacy)
+	{
+		RE::ActorValueOwner* avo = a_actor ? a_actor->AsActorValueOwner() : nullptr;
+		if (!avo) { return "{\"ok\":false,\"why\":\"no actor\"}"; }
+		const std::string before = CarryWeightJson(a_actor);
+		if (a_legacy)
+		{
+			// The 1.4.0 refresh, kept ONLY so an in-game test can show what it did to the base (falsification episode 151).
+			// Never called by the mechanism.
+#if RUNTIME_LINE == 17
+			avo->ModBaseActorValue(RE::ActorValue::kCarryWeight, kNudge);
+			avo->ModBaseActorValue(RE::ActorValue::kCarryWeight, -kNudge);
+#else
+			avo->ModActorValue(RE::ActorValue::kCarryWeight, kNudge);
+			avo->ModActorValue(RE::ActorValue::kCarryWeight, -kNudge);
+#endif
+			++legacyNudges;
+		}
+		else
+		{
+			NudgeTemporary(a_actor, avo, "diagnostic");
+		}
+		const std::string after = CarryWeightJson(a_actor);
+		logger::info("[effects] diagnostic {} carry-weight nudge on {:08X}: before {} after {}", a_legacy ? "LEGACY (1.4.0, slot 05 base)" : "current (temporary modifier)",
+			a_actor->GetFormID(), before, after);
+		std::string result = std::format("{{\"ok\":true,\"mode\":\"{}\",\"before\":{},\"after\":{}}}", a_legacy ? "legacy" : "current", before, after);
+		{
+			std::scoped_lock l(carryLock);
+			lastDiagnostic = result;
+		}
+		return result;
+	}
+
+	void SnapshotCarryWeight(RE::Actor* a_actor)
+	{
+		std::string j = CarryWeightJson(a_actor);
+		std::scoped_lock l(carryLock);
+		carrySnapshot = std::move(j);
+	}
+
+	std::string CarryWeightState()
+	{
+		std::scoped_lock l(carryLock);
+		return std::format("{{\"player\":{},\"lastDiagnosticNudge\":{}}}", carrySnapshot, lastDiagnostic);
 	}
 
 	void Save(const SKSE::SerializationInterface* a_intfc)

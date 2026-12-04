@@ -54,6 +54,16 @@ namespace effects
 
 	std::string Json();  // forms found, magnitudes, applied count
 
+	// 1.4.1: a_actor's carry weight (base, each modifier, permanent, total) and the speed-refresh counters, for
+	// deepsnow.state - the speed refresh moves only the temporary modifier and puts it back exactly (Effects.cpp).
+	std::string CarryWeightJson(RE::Actor* a_actor);
+	// Game thread. Test hook for deepsnow.control op=nudge: one speed-refresh nudge on a_actor, the current one or (a_legacy)
+	// the 1.4.0 one through the base, with the carry weight before and after. The mechanism never uses the legacy one.
+	std::string DiagnosticNudge(RE::Actor* a_actor, bool a_legacy);
+	// Game thread, every tick: keeps the player's CarryWeightJson for deepsnow.state (read on DevBench's thread).
+	void SnapshotCarryWeight(RE::Actor* a_actor);
+	std::string CarryWeightState();  // {"player": <last snapshot>, "lastDiagnosticNudge": <last op=nudge result or null>}
+
 	// Co-save record 'APLD' v1: the remembered actors.
 	void Save(const SKSE::SerializationInterface* a_intfc);
 	void Load(const SKSE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
